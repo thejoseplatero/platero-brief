@@ -140,6 +140,11 @@ def figure_html(alt: str, src: str, caption: str) -> str:
         source = FIGURES_SRC / name
         if not FIGURE_NAME_RE.fullmatch(name) or not source.exists():
             return ""
+        # send_brief.py rasterizes each diagram on the Mac before this runs.
+        # Prefer that PNG so every reader sees the same fonts the email used.
+        png = source.with_suffix(".png")
+        if source.suffix == ".svg" and png.exists() and png.stat().st_mtime >= source.stat().st_mtime:
+            source, name = png, png.name
         FIGURES_OUT.mkdir(parents=True, exist_ok=True)
         target = FIGURES_OUT / name
         if not target.exists() or target.read_bytes() != source.read_bytes():
