@@ -349,3 +349,16 @@ footer.foot { border-top: 1px solid var(--line); margin-top: 44px; padding: 30px
   .brief p, .brief li { hyphens: auto; }
   .arch-list .dots { display: none; }
 }
+
+/* Figures: source images and drawn diagrams */
+.brief figure.fig { margin: 26px 0 30px; }
+.brief figure.fig img {
+  display: block; width: 100%; height: auto;
+  border: 1px solid var(--line); border-radius: 8px; background: #f9fafb;
+}
+.brief figure.fig figcaption {
+  margin-top: 10px; font-family: var(--sans); font-size: 14px;
+  line-height: 1.5; color: var(--ink-mute);
+}
+.brief figure.fig figcaption a { color: var(--ink); }
+.brief li + figure.fig, .brief ul + figure.fig, .brief ol + figure.fig { margin-top: 18px; }

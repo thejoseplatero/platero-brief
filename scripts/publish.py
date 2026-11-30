@@ -10,6 +10,10 @@ Re-rendering everything keeps prev/next links correct as new days
 appear, and the render is deterministic: no model in the loop, so the
 daily automation can never hallucinate content.
 
+Briefs may carry figures: a Markdown image alone on its line. A remote
+https image is a credited source image; a local one is a diagram the
+research agent drew into daily/figures/, copied here to assets/figures/.
+
 Only the four research briefs are ever published (plus the Monday
 landscape scan). Triage and distilled notes are personal and excluded.
 
@@ -25,6 +29,7 @@ the daily pipeline retries on its next fire. --backfill skips the gate.
 import argparse
 import html
 import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime, time
@@ -36,6 +41,8 @@ BRAIN_DAILY = Path("/Users/jp/jose-cerebro/daily")
 SITE_ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE_DIR = SITE_ROOT / "archive"
 BASE = "https://thejoseplatero.github.io/platero-brief/"
+FIGURES_SRC = BRAIN_DAILY / "figures"
+FIGURES_OUT = SITE_ROOT / "assets" / "figures"
 TZ = ZoneInfo("America/Toronto")
 WPM = 220
 
@@ -114,6 +121,41 @@ def md_inline(s: str) -> str:
     return s
 
 
+# A figure is a Markdown image alone on its line; the optional "title" is the
+# caption. Remote sources are hotlinked with credit. Local sources are drawn
+# diagrams in jose-cerebro/daily/figures/, copied into assets/figures/.
+FIGURE_RE = re.compile(r'^!\[([^\]]*)\]\(\s*(\S+?)(?:\s+"([^"]*)")?\s*\)\s*$')
+FIGURE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.(svg|png|jpg|jpeg|gif)")
+
+
+def figure_html(alt: str, src: str, caption: str) -> str:
+    """One <figure>, or "" when the image cannot be shown."""
+    if src.startswith("https://"):
+        url = html.escape(src, quote=True)
+        # A hotlinked image that later disappears removes itself, caption and all.
+        guard = ' referrerpolicy="no-referrer" onerror="this.closest(\'figure\').remove()"'
+        cls = "fig src"
+    else:
+        name = Path(src).name
+        source = FIGURES_SRC / name
+        if not FIGURE_NAME_RE.fullmatch(name) or not source.exists():
+            return ""
+        FIGURES_OUT.mkdir(parents=True, exist_ok=True)
+        target = FIGURES_OUT / name
+        if not target.exists() or target.read_bytes() != source.read_bytes():
+            shutil.copyfile(source, target)
+        url = f"{BASE}assets/figures/{name}"
+        guard = ""
+        cls = "fig drawn"
+    cap = f"<figcaption>{md_inline(caption)}</figcaption>" if caption else ""
+    return (f'<figure class="{cls}"><img src="{url}" alt="{html.escape(alt, quote=True)}" '
+            f'loading="lazy"{guard}>{cap}</figure>')
+
+
+def without_figures(md: str) -> str:
+    return "\n".join(l for l in md.split("\n") if not FIGURE_RE.match(l.strip()))
+
+
 def md_to_html(md: str, anchor_prefix: str):
     """Returns (html, [(anchor_id, heading_text)], word_count).
 
@@ -124,7 +166,7 @@ def md_to_html(md: str, anchor_prefix: str):
     out, para, heads = [], [], []
     list_tag = None  # None | "ul" | "ol"
     quote = []
-    words = len(re.findall(r"\S+", md))
+    words = len(re.findall(r"\S+", without_figures(md)))
 
     def flush_para():
         nonlocal para
@@ -161,6 +203,13 @@ def md_to_html(md: str, anchor_prefix: str):
             quote.append(stripped[2:])
             continue
         flush_quote()
+        fig = FIGURE_RE.match(stripped)
+        if fig:
+            flush_para(); close_list()
+            block = figure_html(fig.group(1).strip(), fig.group(2), (fig.group(3) or "").strip())
+            if block:
+                out.append(block)
+            continue
         if stripped.startswith("### "):
             flush_para(); close_list()
             out.append("<h4>" + md_inline(stripped[4:]) + "</h4>")
@@ -185,7 +234,7 @@ def md_to_html(md: str, anchor_prefix: str):
 
 def plain_excerpt(md: str, limit: int = 155) -> str:
     """First real sentence(s) of a brief as plain text, for meta descriptions."""
-    text = re.sub(r"^#{1,4}\s+[^\n]+$", "", md, flags=re.MULTILINE)
+    text = re.sub(r"^#{1,4}\s+[^\n]+$", "", without_figures(md), flags=re.MULTILINE)
     text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
     text = re.sub(r"^[-*>]\s+", "", text, flags=re.MULTILINE)
