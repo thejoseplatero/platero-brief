@@ -284,6 +284,63 @@ def all_days():
             or (BRAIN_DAILY / f"{d}-markets-signal-weekly.md").exists()]
 
 
+# ---------- frozen issues ----------
+# An issue whose page is already published but whose source briefs are not on
+# this machine (the cloud run has no copy of older Mac-written briefs). Its
+# page is kept exactly as published; only its place in the numbering, the
+# archive list, prev/next links and the feed is carried forward.
+
+class FrozenBrief:
+    html = ""
+    heads = ()
+
+    def __init__(self, css, words):
+        self.css, self.words = css, words
+        self.slug, self.name = next(((sl, nm) for sl, nm, c in SECTIONS if c == css), (css, css))
+        self.minutes = max(1, round(words / WPM))
+        self.excerpt = ""
+
+
+def load_frozen(day: str):
+    path = ARCHIVE_DIR / f"{day}.html"
+    if not path.exists():
+        return []
+    page = path.read_text(encoding="utf-8")
+    found = re.findall(r'<section class="brief (\w+)" id="[^"]*">.*?<span class="wc">([\d,]+) words</span>',
+                       page, flags=re.DOTALL)
+    return [FrozenBrief(css, int(words.replace(",", ""))) for css, words in found]
+
+
+def frozen_days(have: set):
+    if not ARCHIVE_DIR.exists():
+        return []
+    return sorted(m.group(1) for p in ARCHIVE_DIR.glob("*.html")
+                  if (m := re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.html", p.name))
+                  and m.group(1) not in have)
+
+
+def link_frozen_forward(day: str, next_day: str, next_no: int):
+    """Give a frozen page its 'next issue' link once a newer issue exists."""
+    path = ARCHIVE_DIR / f"{day}.html"
+    page = path.read_text(encoding="utf-8")
+    link = (f'<a class="next" href="../archive/{next_day}.html">No. {next_no} &rarr;'
+            f'<b>{human_date(next_day)}</b></a>')
+    m = re.search(r'(<div class="nav-row">)(.*?)(</div>)', page, flags=re.DOTALL)
+    if not m or 'class="next"' in m.group(2):
+        return
+    body = m.group(2).rstrip() + "\n      " + link + "\n    "
+    path.write_text(page[:m.start(2)] + body + page[m.end(2):], encoding="utf-8")
+
+
+def existing_feed_items():
+    """url -> <item> block from the feed already published."""
+    feed = SITE_ROOT / "feed.xml"
+    if not feed.exists():
+        return {}
+    items = re.findall(r"<item>.*?</item>", feed.read_text(encoding="utf-8"), flags=re.DOTALL)
+    return {m.group(1): it for it in items if (m := re.search(r"<link>([^<]+)</link>", it))}
+
+
 # ---------- rendering ----------
 
 def human_date(day: str) -> str:
@@ -512,8 +569,13 @@ def render_archive_index(rendered):
 def render_feed(rendered):
     """RSS 2.0, newest 30, full content."""
     items = []
+    kept = existing_feed_items()
     for day, no, briefs in rendered[:30]:
         url = f"{BASE}archive/{day}.html"
+        if briefs and isinstance(briefs[0], FrozenBrief):
+            if url in kept:
+                items.append(kept[url])
+            continue
         pub = format_datetime(datetime.combine(
             datetime.strptime(day, "%Y-%m-%d").date(), time(8, 0), tzinfo=TZ))
         content = "\n".join(
@@ -583,7 +645,10 @@ def main():
         sys.exit(1)
 
     ARCHIVE_DIR.mkdir(exist_ok=True)
-    loaded = [(d, i + 1, load_day(d)) for i, d in enumerate(days)]
+    frozen = set(frozen_days(set(days)))
+    every = sorted(set(days) | frozen)
+    loaded = [(d, i + 1, load_frozen(d) if d in frozen else load_day(d))
+              for i, d in enumerate(every)]
     loaded = [(d, n, b) for d, n, b in loaded if b]
 
     def recent_before(idx):
@@ -594,12 +659,20 @@ def main():
     for idx, (day, no, briefs) in enumerate(loaded):
         prev_day, prev_no = (loaded[idx - 1][0], loaded[idx - 1][1]) if idx > 0 else (None, None)
         next_day, next_no = (loaded[idx + 1][0], loaded[idx + 1][1]) if idx + 1 < len(loaded) else (None, None)
+        if day in frozen:
+            if next_day:
+                link_frozen_forward(day, next_day, next_no)
+            continue
         (ARCHIVE_DIR / f"{day}.html").write_text(
             issue_page(day, briefs, no, prev_day, next_day, prev_no, next_no,
                        "../", f"{BASE}archive/{day}.html",
                        recent=recent_before(idx)), encoding="utf-8")
 
     latest_day, latest_no, latest_briefs = loaded[-1]
+    if latest_day in frozen:
+        print(f"newest issue {latest_day} has no source briefs here, nothing new to publish",
+              file=sys.stderr)
+        sys.exit(1)
     prev_day, prev_no = (loaded[-2][0], loaded[-2][1]) if len(loaded) > 1 else (None, None)
     (SITE_ROOT / "index.html").write_text(
         issue_page(latest_day, latest_briefs, latest_no, prev_day, None, prev_no, None,
@@ -609,7 +682,8 @@ def main():
     render_archive_index(newest_first)
     render_feed(newest_first)
     render_sitemap(newest_first)
-    print(f"rendered {len(loaded)} issues, latest {latest_day} (No. {latest_no})")
+    print(f"rendered {len(loaded) - len(frozen)} issues, kept {len(frozen)} as published, "
+          f"latest {latest_day} (No. {latest_no})")
 
     if args.no_push:
         return
