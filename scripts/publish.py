@@ -28,6 +28,7 @@ the daily pipeline retries on its next fire. --backfill skips the gate.
 """
 import argparse
 import html
+import os
 import re
 import shutil
 import subprocess
@@ -37,7 +38,8 @@ from email.utils import format_datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-BRAIN_DAILY = Path("/Users/jp/jose-cerebro/daily")
+# The cloud run points this at its own checkout of the brain.
+BRAIN_DAILY = Path(os.environ.get("BRIEF_DAILY_DIR", "/Users/jp/jose-cerebro/daily"))
 SITE_ROOT = Path(__file__).resolve().parent.parent
 ARCHIVE_DIR = SITE_ROOT / "archive"
 BASE = "https://thejoseplatero.github.io/platero-brief/"
